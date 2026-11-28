@@ -38,7 +38,7 @@ function addStaffValidator(staffer) {
       .required()
       .error(
         new ValidationError(
-         "Input a valid phone number, add your country code if not Nigerian"
+          "Input a valid phone number, add your country code if not Nigerian"
         )
       ),
     teacherClass: Joi.string()
@@ -56,9 +56,10 @@ function addStaffValidator(staffer) {
       ),
     role: Joi.string()
       .required()
+      .valid("superadmin", "admin", "bursar", "teacher")
       .error(
         new ValidationError(
-          "Staffer must have a role"
+          "Staffer must have a valid role (superadmin, admin, bursar or teacher)"
         )
       ),
   }).strict()
@@ -114,7 +115,7 @@ function updateStaffValidator(staffer) {
           "Staffer must have an address"
         )
       ),
-      phoneNumber: Joi.string()
+    phoneNumber: Joi.string()
       .regex(/^[+0-9]{11,15}$/)
       .required()
       .error(
@@ -126,7 +127,7 @@ function updateStaffValidator(staffer) {
     teacherProgramme: Joi.string(),
     role: Joi.string()
       .required()
-      .valid("superadmin","admin","bursar","teacher")
+      .valid("superadmin", "admin", "bursar", "teacher")
       .error(
         new ValidationError(
           "Staffer must have a valid role (superadmin, admin, bursar or teacher)"
@@ -134,10 +135,10 @@ function updateStaffValidator(staffer) {
       ),
     other_role: Joi.string()
       .required()
-      .valid("admin","bursar","teacher","parent","student", "nil")
+      .valid("teacher", "parent", "student", "nil")
       .error(
         new ValidationError(
-          "Staffer must have a valid role (admin, bursar, parent, student, teacher or nil)"
+          "Staffer's additional role must be teacher, parent, student or nil"
         )
       ),
   }).strict()

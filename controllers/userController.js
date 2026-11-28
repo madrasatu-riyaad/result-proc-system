@@ -25,17 +25,17 @@ const userSignUp = async (req, res, next) => {
     const user = await User.findOne({ email: req.body.email });
     if (user) throw new BadUserRequestError("Error: an account with this email already exists");
 
-    const isStudent = await Student.findOne({ email: req.body.email });
-    if (isStudent) {
+    if (isParent) {
+        req.body.userRole = "parent";
+        if (isStudent) req.body.otherRole = "student";
+    } else if (isStudent) {
         req.body.userRole = "student";
     }
 
-    const isParent = await Student.findOne({ parentEmail: req.body.email });
-    if (isParent) {
-        req.body.userRole = "parent";
-    }
-
-    const isStaff = await Staff.findOne({ email: req.body.email });
+    const isStaff = await Staff.findOne({
+        email: req.body.email,
+        isActive: true
+    });
     if (isStaff) {
         req.body.userRole = isStaff.role;
         req.body.isAdmin = isStaff.isAdmin;
@@ -47,8 +47,10 @@ const userSignUp = async (req, res, next) => {
     const token = newUser.generateToken()
     res.header('token', token).status(201).json({
         status: "Success",
-        message: "User created successfully",
-        user
+        message: isStaff && isParent && isStudent
+            ? "Account created. Use a different email address for student access."
+            : "User created successfully",
+        user: _.omit(newUser.toObject(), ['password'])
     });
 }
 
@@ -67,7 +69,7 @@ const userLogIn = async (req, res, next) => {
     res.header('access_token', access_token).status(200).json({
         status: "Success",
         message: "Successfully logged in",
-        user,
+        user: _.omit(user.toObject(), ['password']),
         access_token: access_token
     });
 }
@@ -79,13 +81,12 @@ const forgotPassword = async (req, res) => {
 
     const user = await User.findOne({ email: req.body.email });
     if (!user) throw new BadUserRequestError("Error: invalid email!");
-    let token = await Token.findOne({ userId: user._id });
-    if (!token) {
-        token = await new Token({
-            userId: user._id,
-            token: crypto.randomBytes(32).toString("hex"),
-        }).save();
-    }
+    await Token.findOneAndDelete({ userId: user._id });
+
+    const token = await new Token({
+        userId: user._id,
+        token: crypto.randomBytes(32).toString("hex"),
+    }).save();
 
     // const link = `${process.env.RESET_PASSWORD_PAGE}/user/password-reset/${user._id}/${token.token}`;
     const link = `${process.env.RESET_PASSWORD_PAGE}?userId=${user._id}&token=${token.token}`;
@@ -100,13 +101,17 @@ const resetPassword = async (req, res) => {
     if (error) throw error
 
     const user = await User.findById(req.params.userId);
-    if (!user) return res.status(400).send("Invalid link");
-
+    if (!user) {
+        return res.status(400).send("Invalid or expired link");
+    }
     const token = await Token.findOne({
         userId: user._id,
         token: req.params.token,
     });
-    if (!token) return res.status(400).send("Invalid link or expired");
+
+    if (!token) {
+        return res.status(400).send("Invalid or expired link");
+    }
 
     user.password = req.body.password;
     await user.save();
@@ -116,15 +121,24 @@ const resetPassword = async (req, res) => {
 }
 
 const getUserEmail = async (req, res) => {
-    const user = await User.findById(req.params.userId);
-    console.log(req.params.userId);
-    if (!user) return res.status(400).send("Invalid link");
+    const { userId, token: resetToken } = req.params;
+
+    const user = await User.findById(userId);
+    if (!user) return res.status(400).send("Invalid or expired link");
+
+    const token = await Token.findOne({
+        userId: user._id,
+        token: resetToken
+    });
+
+    if (!token) return res.status(400).send("Invalid or expired link");
+
     res.status(200).json({
         status: "Success",
-        message: "email returned successfully",
-        user
+        message: "Email verified successfully",
+        user: _.omit(user.toObject(), ['password'])
     });
-}
+};
 
 const portalRedirect = async (req, res) => {
     let role = req.user.role;

@@ -26,29 +26,63 @@ const addStaff = async (req, res) => {
   const role = req.body.role;
   let isAdmin = false;
 
+  const existingUser = await User.findOne({ email: req.body.email });
+
+  if (
+    existingUser &&
+    ["admin", "superadmin", "bursar"].includes(existingUser.userRole) &&
+    existingUser.userRole !== role
+  ) {
+    throw new BadUserRequestError(
+      "Error: The assigned staff role must match the existing administrative role"
+    );
+  }
+
   //allow only a superadmin to add other admin categories
-  const isValidStaff = await Staff.findOne({ email: req.user.email })
-  if (isValidStaff.role != "superadmin" && (role === "superadmin" || role === "admin" || role === "bursar")) {
-    throw new UnAuthorizedError(`Error: Sorry, you are not allowed to add someone as ${role}`)
+  const isValidStaff = await Staff.findOne({ email: req.user.email });
+  if (!isValidStaff) {
+    throw new UnAuthorizedError("Error: Your staff record could not be verified");
+  }
+  if (isValidStaff.role !== "superadmin" && ["superadmin", "admin", "bursar"].includes(role)) {
+    throw new UnAuthorizedError(`Error: Sorry, you are not allowed to add someone as ${role}`);
   }
 
   if (role === "bursar") {
-    const bursarExists = await Staff.findOne({ role: "bursar" });
+    const bursarExists = await Staff.findOne({ role: "bursar", isActive: true });
     if (bursarExists) throw new BadUserRequestError("Error: A bursar is already registered");
   }
   if (role === "superadmin" || role === "admin" || role === "bursar") {
     req.body.isAdmin = true;
     isAdmin = true;
   }
-  const user = await User.findOneAndUpdate({ email: req.body.email }, { userRole: role, isAdmin }, {
-    new: true,
-  });
+
+  if (existingUser) {
+    // Keep existing administrative roles as primary roles
+    if (["admin", "superadmin", "bursar"].includes(existingUser.userRole)) {
+      existingUser.isAdmin = isAdmin;
+    } else {
+      const existingRoles = [existingUser.userRole, existingUser.otherRole]
+        .filter(role => !["nil", "user", ""].includes(role));
+
+      if (existingRoles.length > 1) {
+        throw new BadUserRequestError(
+          "Error: This account already has two genuine roles and cannot be assigned another role"
+        );
+      }
+
+      existingUser.otherRole = existingRoles[0] || "nil";
+      existingUser.userRole = role;
+      existingUser.isAdmin = isAdmin;
+    }
+
+    await existingUser.save();
+  }
   const newStaffer = await Staff.create(req.body);
 
   res.status(200).json({
     status: "Success",
     message: `Successfully added as ${role}`,
-    staffer: _.pick(newStaffer, ['stafferName', 'email', 'stafferRole', 'isAdmin'])
+    staffer: _.pick(newStaffer, ['stafferName', 'email', 'role', 'isAdmin'])
   })
 }
 
@@ -160,7 +194,7 @@ const getClassesAssigned = async (req, res, next) => {
 const getTeacherClass = async (req, res, next) => {
   const teacher = await Staff.findOne({ email: req.user.email })
     .select('teacherClass teacherProgramme')
- 
+
   if (!teacher) throw new NotFoundError("Error: You have not been assigned as a teacher");
   res.status(200).json({
     status: "Success",
@@ -256,7 +290,7 @@ const editStaffQuery = async (req, res, next) => {
   const staffer = await Staff.findOne({ email })
   if (!staffer) throw new NotFoundError("Error: no such staffer found");
 
-  const user = await User.findOne({ email })
+  const user = await User.findOne({ email }).select("-password")
   if (!user) throw new NotFoundError("Error: This staff is not registered. They need to sign up before their details can be updated");
 
   res
@@ -269,20 +303,58 @@ const updateStaff = async (req, res, next) => {
   if (error) throw error;
   const userRole = req.body.role;
   const otherRole = req.body.other_role;
+  const isAdmin = ["superadmin", "admin", "bursar"].includes(userRole);
 
   const { email } = req.body;
 
-  const user = await User.findOneAndUpdate({ email: req.body.email }, { userRole, otherRole }, { new: true });
-  if (!user) throw new NotFoundError("Error: This staff is not registered. They need to sign up before their details can be updated");
-  if (userRole == "admin") user.isAdmin = true
-  else user.isAdmin = false
-  user.save()
+  const user = await User.findOne({ email });
+  if (!user) {
+    throw new NotFoundError("Error: This staff is not registered. They need to sign up before their details can be updated");
+  }
 
-  const staffer = await Staff.findOneAndUpdate({ email }, req.body, { new: true })
-  if (!staffer) throw new NotFoundError("Error: the staffer does not exist");
-  if (userRole == "admin") staffer.isAdmin = true
-  else staffer.isAdmin = false
-  staffer.save()
+  const staffer = await Staff.findOne({ email });
+  if (!staffer) {
+    throw new NotFoundError("Error: the staffer does not exist");
+  }
+
+  const currentUserRole = user.userRole;
+  const currentOtherRole = user.otherRole;
+  const isSuperAdmin = req.user.role === "superadmin";
+  const isBursar = req.user.role === "bursar";
+  const isChangingRole =
+    currentUserRole !== userRole || currentOtherRole !== otherRole;
+
+  // Bursars cannot change staff roles
+  if (isBursar && isChangingRole) {
+    throw new UnAuthorizedError("Error: Bursars are not allowed to change staff roles");
+  }
+
+  // Only superadmins can assign or change administrative roles
+  const restrictedRoles = ["superadmin", "admin", "bursar"];
+  const isChangingRestrictedRole =
+    (userRole !== currentUserRole &&
+      (restrictedRoles.includes(userRole) || restrictedRoles.includes(currentUserRole))) ||
+    (otherRole !== currentOtherRole &&
+      (restrictedRoles.includes(otherRole) || restrictedRoles.includes(currentOtherRole)));
+
+  if (!isSuperAdmin && isChangingRestrictedRole) {
+    throw new UnAuthorizedError("Error: You are not allowed to assign or change administrative roles");
+  }
+
+  if (["admin", "superadmin", "bursar"].includes(otherRole)) {
+    throw new BadUserRequestError(
+      "Error: Administrative roles must be assigned as the primary role, not the additional role"
+    );
+  }
+
+  user.userRole = userRole;
+  user.otherRole = otherRole;
+  user.isAdmin = isAdmin;
+  await user.save();
+
+  Object.assign(staffer, req.body);
+  staffer.isAdmin = isAdmin;
+  await staffer.save();
 
   res
     .status(200)
@@ -290,19 +362,54 @@ const updateStaff = async (req, res, next) => {
 };
 
 
+
 const deleteStaff = async (req, res, next) => {
   const { error } = deleteStaffValidator(req.body);
   if (error) throw error;
 
   let { email } = req.body;
-  const staff = await Staff.findOneAndUpdate({ isActive: false }, { new: true });
-  if (!staff) throw new NotFoundError("Error: no such staff found");
 
-  const user = await User.findOneAndDelete({ email });
-  if (!user) throw new NotFoundError("Error: This user is not yet registered, but has been removed as a staffer");
+  // Confirm that the staff record exists and is active
+  const existingStaff = await Staff.findOne({ email, isActive: true });
 
-  res.status(200).json({ status: "success", message: "Staff has been archived and details removed from user database" });
+  if (!existingStaff) {
+    throw new NotFoundError("No active staff found with this email");
+  }
+
+  // Confirm that the corresponding User account exists
+  const user = await User.findOne({ email });
+
+  if (!user) {
+    throw new NotFoundError("Error: This user is not registered");
+  }
+
+  // Archive the staff record
+  const staff = await Staff.findOneAndUpdate(
+    { email, isActive: true },
+    { $set: { isActive: false } },
+    { new: true }
+  );
+
+  if (!staff) {
+    throw new NotFoundError("No active staff found with this email");
+  }
+
+  // Handle the User account
+  if (user.otherRole === "nil") {
+    await User.findOneAndDelete({ email });
+  } else {
+    user.userRole = user.otherRole;
+    user.otherRole = "nil";
+    user.isAdmin = false;
+    await user.save();
+  }
+
+  res.status(200).json({
+    status: "success",
+    message: "Staff has been archived and account access updated successfully"
+  });
 };
+
 
 
 // set report card details for a programme
@@ -317,9 +424,9 @@ const setDetails = async (req, res, next) => {
   }
 
   const { maxAttendance, nextTermDate, carddetailsSession, carddetailsTerm } = req.body;
-    let sessionName = carddetailsSession;
+  let sessionName = carddetailsSession;
   let termName = carddetailsTerm;
-  
+
   // create or update card details
   let detailsExist = await CardDetails.findOne({ programme });
   if (!detailsExist) {
@@ -332,7 +439,7 @@ const setDetails = async (req, res, next) => {
   // RELEASE LOGIC: update all classes under this programme for this session and term
   const classes = await Class.find({ programme });
   for (const cls of classes) {
-       const term = cls.termlyDetails.find(
+    const term = cls.termlyDetails.find(
       (t) => t.sessionName === sessionName && t.termName === termName
     );
     if (term) {

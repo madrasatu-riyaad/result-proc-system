@@ -12,6 +12,16 @@ function admin(req,res,next){
     next()
 }
 
+function adminORsuperAdmin(req, res, next) {
+    const role = req.user.role;
+
+    if (role !== "admin" && role !== "superadmin") {
+        throw new AccessDeniedError("Error: You are not authorised to perform this action!");
+    }
+
+    next();
+}
+
 function adminORteacher(req,res,next){
     const administrator = req.user.isAdmin
     const role = req.user.role
@@ -57,5 +67,5 @@ function bursarORparentORstudent(req,res,next){
 }
 
 
-module.exports = {admin, superAdmin, adminORteacher, teacher, student, adminORteacherORparent, parentORstudent, bursar,  bursarORparentORstudent}
+module.exports = {admin, superAdmin, adminORsuperAdmin, adminORteacher, teacher, student, adminORteacherORparent, parentORstudent, bursar,  bursarORparentORstudent}
 
