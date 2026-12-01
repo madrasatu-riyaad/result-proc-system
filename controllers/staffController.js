@@ -101,16 +101,22 @@ const getStaff = async (req, res, next) => {
   let pageNumber = +req.params.page || 1;
   const pageSize = 10;
 
-  const staff = await Staff.find({})
-    .sort({ role: 1 })
-    .select('_id stafferName email gender address phoneNumber role isAdmin')
-  if (!staff) throw new NotFoundError("Error: no staff found");
-  const noOfStaff = staff.length;
+  const staff = await Staff.find({
+  isActive: true
+})
+  .sort({ role: 1 })
+  .select('_id stafferName email gender address phoneNumber role isAdmin isActive');
 
-  const staffperpage = await Staff.find({})
-    .sort({ role: 1 })
-    .skip((pageNumber - 1) * pageSize)
-    .limit(pageSize);
+if (!staff || staff.length === 0) {
+  throw new NotFoundError("Error: no staff found");
+}
+const noOfStaff = staff.length;
+const staffperpage = await Staff.find({
+  isActive: true
+})
+  .sort({ role: 1 })
+  .skip((pageNumber - 1) * pageSize)
+  .limit(pageSize);
 
   const pgnum = getEndOfPage(noOfStaff, pageSize)
 
@@ -133,22 +139,31 @@ const getTeachers = async (req, res, next) => {
   let pageNumber = +req.params.page || 1;
   const pageSize = 7;
 
-  const teachers = await Staff.find({ role: "teacher" })
+  const teachers = await Staff.find({
+    role: "teacher",
+    isActive: true
+  })
     .sort({ stafferName: 1 })
-    .select('_id stafferName email gender address phoneNumber role isAdmin teacherClass teacherProgramme')
-  if (!teachers) throw new NotFoundError("Error: no teachers found");
+    .select('_id stafferName email gender address phoneNumber role isAdmin teacherClass teacherProgramme isActive');
+
+  if (!teachers || teachers.length === 0) {
+    throw new NotFoundError("Error: no teachers found");
+  }
 
   const noOfStaff = teachers.length;
 
-  const teachersperpage = await Staff.find({ role: "teacher" })
+  const teachersperpage = await Staff.find({
+    role: "teacher",
+    isActive: true
+  })
     .sort({ gender: -1 })
     .skip((pageNumber - 1) * pageSize)
     .limit(pageSize);
 
-  const pgnum = getEndOfPage(noOfStaff, pageSize)
+  const pgnum = getEndOfPage(noOfStaff, pageSize);
 
   for (let i = 0; i < teachersperpage.length; i++) {
-    let serialno = (pageSize * pageNumber) - (pageSize - (i + 1))
+    let serialno = (pageSize * pageNumber) - (pageSize - (i + 1));
     teachersperpage[i].serialNo = serialno;
   }
 
