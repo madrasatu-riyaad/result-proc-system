@@ -18,41 +18,107 @@ const {
 const { SENDMAIL, GETMAIL } = require('../utils/mailHandler');
 
 
+
 const userSignUp = async (req, res, next) => {
     const { error } = userSignUpValidator(req.body);
-    if (error) throw error
+    if (error) throw error;
 
-    const user = await User.findOne({ email: req.body.email });
-    if (user) throw new BadUserRequestError("Error: an account with this email already exists");
+    const email = req.body.email.trim().toLowerCase();
 
-    if (isParent) {
-        req.body.userRole = "parent";
-        if (isStudent) req.body.otherRole = "student";
+    // Check existing Student, Parent and Staff records
+    const [isStudent, isParent, staffRecord] = await Promise.all([
+        Student.findOne({ email }),
+        Student.findOne({ parentEmail: email }),
+        Staff.findOne({ email })
+    ]);
+
+    // Check whether this email is associated with three roles
+    if (staffRecord && isParent && isStudent) {
+        throw new BadUserRequestError(
+            "Student access with this email address has been withdrawn because one email address cannot be associated with more than two roles. You already have Staff and Parent access with this email address. To register for Student access, please use a different email address."
+        );
+    }
+
+    // Check whether a login account already exists
+    const existingUser = await User.findOne({ email });
+
+    if (existingUser) {
+        throw new BadUserRequestError(
+            "Error: an account with this email already exists. Please log in."
+        );
+    }
+
+    // Prepare User data without trusting role information from the signup form
+    const userData = { ...req.body };
+
+    userData.email = email;
+
+    delete userData.userRole;
+    delete userData.otherRole;
+    delete userData.isAdmin;
+    delete userData.isParent;
+    delete userData.isStudent;
+
+    // Assign roles based on existing database records
+    if (staffRecord) {
+
+        // Staff remains the primary role
+        userData.userRole = staffRecord.role;
+
+        // Previously inactive staff must not regain admin privileges
+        userData.isAdmin = staffRecord.isActive === true
+            ? staffRecord.isAdmin
+            : false;
+
+        if (isParent) {
+            userData.otherRole = "parent";
+        } else if (isStudent) {
+            userData.otherRole = "student";
+        }
+
+    } else if (isParent && isStudent) {
+
+        // Parent is primary when there is no Staff record
+        userData.userRole = "parent";
+        userData.otherRole = "student";
+
+        userData.isAdmin = false;
+
+    } else if (isParent) {
+
+        userData.userRole = "parent";
+        userData.isAdmin = false;
+
     } else if (isStudent) {
-        req.body.userRole = "student";
+
+        userData.userRole = "student";
+        userData.isAdmin = false;
+
+    } else {
+
+        // No matching Student, Parent or Staff record
+        userData.userRole = "user";
+        userData.isAdmin = false;
     }
 
-    const isStaff = await Staff.findOne({
-        email: req.body.email,
-        isActive: true
-    });
-    if (isStaff) {
-        req.body.userRole = isStaff.role;
-        req.body.isAdmin = isStaff.isAdmin;
-        if (isStudent) req.body.otherRole = "student";
-        if (isParent) req.body.otherRole = "parent";
+    // Create the login account
+    const newUser = await User.create(userData);
+
+    // Reactivate an inactive Staff record only after successful account creation
+    if (staffRecord && staffRecord.isActive !== true) {
+        staffRecord.isActive = true;
+        await staffRecord.save();
     }
 
-    const newUser = await User.create(req.body);
-    const token = newUser.generateToken()
+    const token = newUser.generateToken();
+
     res.header('token', token).status(201).json({
         status: "Success",
-        message: isStaff && isParent && isStudent
-            ? "Account created. Use a different email address for student access."
-            : "User created successfully",
+        message: "User created successfully",
         user: _.omit(newUser.toObject(), ['password'])
     });
-}
+};
+
 
 
 const userLogIn = async (req, res, next) => {
